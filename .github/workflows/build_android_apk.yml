@@ -8,7 +8,7 @@ on:
       - feature/universal-share-android-foundation
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: android-apk-${{ github.ref }}
@@ -16,6 +16,8 @@ concurrency:
 
 env:
   FLUTTER_VERSION: "3.41.9"
+  TEST_KEY_ALIAS: universal-share-test
+  TEST_KEY_PASSWORD: universalshare-test-only
 
 jobs:
   build:
@@ -23,28 +25,44 @@ jobs:
     steps:
       - name: Check out source
         uses: actions/checkout@v6
+        with:
+          persist-credentials: true
 
-      - name: Verify persistent signing secrets
-        env:
-          ANDROID_KEY_PROPERTIES: ${{ secrets.ANDROID_KEY_PROPERTIES }}
-          ANDROID_KEY_STORE: ${{ secrets.ANDROID_KEY_STORE }}
+      - name: Create or restore the public test signing key
         run: |
-          if [ -z "$ANDROID_KEY_PROPERTIES" ] || [ -z "$ANDROID_KEY_STORE" ]; then
-            echo "::error::Set ANDROID_KEY_PROPERTIES and ANDROID_KEY_STORE in Settings > Secrets and variables > Actions. See docs/ANDROID_RELEASE_SIGNING.md."
-            exit 1
+          set -euo pipefail
+          KEY_DIR=".github/test-signing"
+          KEY_B64="$KEY_DIR/universal-share-test.jks.b64"
+          mkdir -p "$KEY_DIR"
+
+          if [ ! -s "$KEY_B64" ]; then
+            keytool -genkeypair -v \
+              -keystore /tmp/universal-share-test.jks \
+              -storetype JKS \
+              -storepass "$TEST_KEY_PASSWORD" \
+              -keypass "$TEST_KEY_PASSWORD" \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -alias "$TEST_KEY_ALIAS" \
+              -dname "CN=Universal Share Public Test Key, OU=Personal Testing, O=Universal Share, C=DE"
+            base64 -w 0 /tmp/universal-share-test.jks > "$KEY_B64"
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add "$KEY_B64"
+            git commit -m "Add persistent public test signing key"
+            git push origin "HEAD:${GITHUB_REF_NAME}"
           fi
+
+          mkdir -p secrets
+          base64 --decode "$KEY_B64" > secrets/android-keystore.jks
+          cat > app/android/key.properties <<EOF
+          storePassword=$TEST_KEY_PASSWORD
+          keyPassword=$TEST_KEY_PASSWORD
+          keyAlias=$TEST_KEY_ALIAS
+          storeFile=../../secrets/android-keystore.jks
+          EOF
 
       - name: Remove proprietary dependencies
         run: sh support/scripts/remove_proprietary_dependencies.sh
-
-      - name: Restore Android signing files
-        env:
-          ANDROID_KEY_PROPERTIES: ${{ secrets.ANDROID_KEY_PROPERTIES }}
-          ANDROID_KEY_STORE: ${{ secrets.ANDROID_KEY_STORE }}
-        run: |
-          mkdir -p secrets
-          printf '%s' "$ANDROID_KEY_PROPERTIES" | base64 --decode > app/android/key.properties
-          printf '%s' "$ANDROID_KEY_STORE" | base64 --decode > secrets/android-keystore.jks
 
       - name: Set up Java
         uses: actions/setup-java@v5
