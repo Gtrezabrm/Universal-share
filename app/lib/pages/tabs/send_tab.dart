@@ -16,6 +16,7 @@ import 'package:localsend_app/provider/selection/selected_sending_files_provider
 import 'package:localsend_app/provider/settings_provider.dart';
 import 'package:localsend_app/util/favorites.dart';
 import 'package:localsend_app/util/native/file_picker.dart';
+import 'package:localsend_app/util/native/channel/android_channel.dart';
 import 'package:localsend_app/util/native/platform_check.dart';
 import 'package:localsend_app/widget/big_button.dart';
 import 'package:localsend_app/widget/custom_icon_button.dart';
@@ -168,6 +169,28 @@ class SendTab extends StatelessWidget {
                 ),
               ),
             ],
+            if (checkPlatform([TargetPlatform.android]) && vm.selectedFiles.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: _horizontalPadding, vertical: 8),
+                child: SizedBox(
+                  width: double.infinity,
+                  child: OutlinedButton.icon(
+                    onPressed: () async {
+                      try {
+                        await shareFilesWithAndroid(vm.selectedFiles);
+                      } catch (error) {
+                        if (context.mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(content: Text('ارسال فایل انجام نشد: $error')),
+                          );
+                        }
+                      }
+                    },
+                    icon: const Icon(Icons.share),
+                    label: const Text('ارسال با Quick Share یا برنامه‌های دیگر'),
+                  ),
+                ),
+              ),
             Row(
               children: [
                 const SizedBox(width: _horizontalPadding),
