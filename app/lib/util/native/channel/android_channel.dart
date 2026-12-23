@@ -1,4 +1,8 @@
+import 'dart:typed_data';
+
 import 'package:dart_mappable/dart_mappable.dart';
+import 'package:localsend_app/model/cross_file.dart';
+import 'package:mime/mime.dart';
 import 'package:flutter/services.dart';
 import 'package:logging/logging.dart';
 
@@ -81,6 +85,25 @@ Future<void> flushPendingShareIntentsAndroid() async {
   } catch (e) {
     _logger.warning('Could not flush pending share intents', e);
   }
+}
+
+/// Opens Android's system Sharesheet. Quick Share appears there when the device provides it.
+Future<void> shareFilesWithAndroid(List<CrossFile> files) async {
+  if (files.isEmpty) {
+    throw ArgumentError('At least one file is required');
+  }
+
+  final payload = files.map((file) => <String, Object?>{
+    'name': file.name,
+    'path': file.path,
+    'bytes': file.bytes == null ? null : Uint8List.fromList(file.bytes!),
+    'mimeType': lookupMimeType(file.name) ?? 'application/octet-stream',
+  }).toList();
+
+  await _methodChannel.invokeMethod<bool>('shareFiles', {
+    'files': payload,
+    'title': 'Universal Share',
+  });
 }
 
 Future<void> openGallery() async {
