@@ -2,6 +2,7 @@ package org.localsend.localsend_app
 
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.content.ClipData
 import android.content.ContentResolver
 import android.content.Context
 import android.content.Intent
@@ -14,6 +15,7 @@ import android.os.Environment
 import android.provider.DocumentsContract
 import android.provider.Settings
 import android.webkit.MimeTypeMap
+import androidx.core.content.FileProvider
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodCall
@@ -123,6 +125,8 @@ class MainActivity : FlutterActivity() {
                     result.success(null)
                 }
 
+                "shareFiles" -> handleShareFiles(call, result)
+
                 "isAnimationsEnabled" -> {
                     result.success(isAnimationsEnabled())
                 }
@@ -142,6 +146,80 @@ class MainActivity : FlutterActivity() {
 
                 else -> result.notImplemented()
             }
+        }
+    }
+
+    /// Shares selected files through Android's system Sharesheet (including Quick Share when available).
+    private fun handleShareFiles(call: MethodCall, result: MethodChannel.Result) {
+        val files = call.argument<List<Map<String, Any?>>>("files")
+        if (files.isNullOrEmpty()) {
+            result.error("INVALID_ARGUMENT", "At least one file is required", null)
+            return
+        }
+
+        try {
+            val sharedDirectory = File(cacheDir, "shared").apply { mkdirs() }
+            val uris = ArrayList<Uri>()
+            val mimeTypes = mutableSetOf<String>()
+
+            files.forEachIndexed { index, item ->
+                val name = (item["name"] as? String)?.ifBlank { null } ?: "shared_${index + 1}"
+                val mimeType = (item["mimeType"] as? String)?.ifBlank { null } ?: "application/octet-stream"
+                mimeTypes.add(mimeType)
+
+                val path = item["path"] as? String
+                val bytes = item["bytes"] as? ByteArray
+                val uri = when {
+                    !path.isNullOrBlank() -> {
+                        val parsed = Uri.parse(path)
+                        if (parsed.scheme == ContentResolver.SCHEME_CONTENT) {
+                            parsed
+                        } else {
+                            val source = if (parsed.scheme == ContentResolver.SCHEME_FILE) {
+                                File(parsed.path ?: "")
+                            } else {
+                                File(path)
+                            }
+                            if (!source.isFile) {
+                                throw IllegalArgumentException("File is unavailable: $name")
+                            }
+                            val safeName = name.substringAfterLast('/').replace(Regex("[^A-Za-z0-9._-]"), "_").take(100)
+                                .ifBlank { "shared_file" }
+                            val copy = File(sharedDirectory, "${System.nanoTime()}_$safeName")
+                            source.copyTo(copy, overwrite = true)
+                            FileProvider.getUriForFile(this, "${applicationContext.packageName}.fileprovider", copy)
+                        }
+                    }
+                    bytes != null -> {
+                        val safeName = name.substringAfterLast('/').replace(Regex("[^A-Za-z0-9._-]"), "_").take(100)
+                            .ifBlank { "shared_file" }
+                        val copy = File(sharedDirectory, "${System.nanoTime()}_$safeName")
+                        copy.writeBytes(bytes)
+                        FileProvider.getUriForFile(this, "${applicationContext.packageName}.fileprovider", copy)
+                    }
+                    else -> throw IllegalArgumentException("No readable content for $name")
+                }
+                uris.add(uri)
+            }
+
+            val shareIntent = Intent(if (uris.size == 1) Intent.ACTION_SEND else Intent.ACTION_SEND_MULTIPLE).apply {
+                type = if (mimeTypes.size == 1) mimeTypes.first() else "*/*"
+                if (uris.size == 1) {
+                    putExtra(Intent.EXTRA_STREAM, uris.first())
+                } else {
+                    putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
+                }
+                val clip = ClipData.newUri(contentResolver, "Universal Share", uris.first())
+                uris.drop(1).forEach { clip.addItem(ClipData.Item(it)) }
+                clipData = clip
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            val chooser = Intent.createChooser(shareIntent, call.argument<String>("title") ?: "Universal Share")
+            chooser.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            startActivity(chooser)
+            result.success(true)
+        } catch (e: Exception) {
+            result.error("SHARE_FAILED", e.message ?: "Could not open Android Sharesheet", null)
         }
     }
 
